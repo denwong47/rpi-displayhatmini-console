@@ -57,6 +57,10 @@ def map_field_to_pwm_pin(
 
 
 class Device(CanDisplayFrame):
+    """
+    Pimoroni Display HAT Mini device implementation.
+    """
+
     dimensions: tuple[int, int] = DIMENSIONS
 
     led_r_pwm: GPIO.PWM = map_field_to_pwm_pin(Pin.LED_R, 2000)

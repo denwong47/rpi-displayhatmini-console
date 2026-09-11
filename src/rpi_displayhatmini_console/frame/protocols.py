@@ -1,6 +1,7 @@
 import asyncio
+import contextlib
 import itertools
-from typing import override
+from typing import AsyncContextManager, override
 
 from pydantic import BaseModel
 
@@ -25,6 +26,26 @@ class CanGenerateFrame(BaseModel):
     Name of the frame generator. This attribute is used to identify the frame
     generator and can be useful for debugging or logging purposes.
     """
+
+    def context(self) -> AsyncContextManager[None]:
+        """
+        Context manager for this frame generator instance.
+
+        This allows a frame generator to start and stop any background tasks
+        or resources it owns (for example, a periodic connectivity probe)
+        that live independently of the per-cycle :meth:`update` call. Unlike
+        :meth:`update`, which is invoked on every render cycle, this is
+        entered once for the lifetime of the frame generator.
+
+        The default implementation is a no-op; override it in subclasses that
+        need to set up or tear down background tasks or resources.
+        """
+
+        @contextlib.asynccontextmanager
+        async def _default_context():
+            yield
+
+        return _default_context()
 
     async def update(self):
         """
@@ -136,6 +157,25 @@ class CompositeFrame(CanGenerateFrame):
     List of members that can generate display frames. Each member must implement
     the :class:`CanGenerateFrame` protocol.
     """
+
+    @override
+    def context(self) -> AsyncContextManager[None]:
+        """
+        Context manager for the composite frame generator.
+
+        Enters the :meth:`context` of every member, so that background tasks
+        or resources owned by composed frame generators are started and
+        stopped alongside the composite's own lifecycle.
+        """
+
+        @contextlib.asynccontextmanager
+        async def _composite_context():
+            async with contextlib.AsyncExitStack() as stack:
+                for member in self.members:
+                    await stack.enter_async_context(member.context())
+                yield
+
+        return _composite_context()
 
     async def update(self):
         """

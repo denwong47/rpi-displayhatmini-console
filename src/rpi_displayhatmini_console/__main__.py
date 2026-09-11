@@ -1,4 +1,5 @@
 import asyncio
+import contextlib
 import time as timer
 
 from .device import pimoroni_displayhatmini
@@ -20,13 +21,20 @@ async def display_manager():
         ]
         panel = CompositeFrame(name="displayhat-mini-panel", members=frames)
 
-        while True:
-            timestamp = timer.perf_counter()
+        async with contextlib.AsyncExitStack() as stack:
+            # Enter each frame's context so any background tasks/resources it
+            # owns (e.g. a periodic connectivity probe) start before we begin
+            # displaying, and are cleanly stopped on shutdown.
+            for frame_generator in frames:
+                await stack.enter_async_context(frame_generator.context())
 
-            await device.display(frame_generator=panel)
-            await asyncio.sleep(
-                max(0, timestamp + update_interval - timer.perf_counter())
-            )  # Adjust the sleep duration as needed
+            while True:
+                timestamp = timer.perf_counter()
+
+                await device.display(frame_generator=panel)
+                await asyncio.sleep(
+                    max(0, timestamp + update_interval - timer.perf_counter())
+                )  # Adjust the sleep duration as needed
 
 
 def main():
