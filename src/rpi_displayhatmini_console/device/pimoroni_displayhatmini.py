@@ -46,6 +46,7 @@ class Pin(IntEnum):
 BUTTON_TO_PANEL_MAPPING: dict[Pin, PanelType] = {
     Pin.BUTTON_A: PanelType.CLOCK,
     Pin.BUTTON_B: PanelType.NETWORK,
+    Pin.BUTTON_X: PanelType.SYSTEM,
 }
 """
 A mapping of which button corresponds to which panel type. This allows for easy navigation

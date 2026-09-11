@@ -108,10 +108,57 @@ identification/debugging/logging).
   construction — only the background tasks mutate existing values, so nothing
   needs to guard against the dict resizing while `_render` iterates it.
 
-Aside from `NetworkFrame`'s ping monitors, panels currently do their "update"
-work at render time rather than in `update()` — `update()` exists mainly for
-panels with more expensive per-cycle state refresh, and to give
-`CanDisplayFrame.display()` a timeout hook (see below).
+- `panels/system/frame.py::SystemFrame` — CPU/memory history as a filled
+  area chart, plus the boot drive's free space as a `ProgressBar`. Needs
+  `psutil`/`numpy`/`matplotlib` (added to `pyproject.toml` for this).
+
+  `context()` starts one background task sampling `psutil.cpu_percent()` +
+  `psutil.virtual_memory().percent` every `SAMPLE_INTERVAL` (5s), appending
+  `[cpu, mem]` to `history: np.ndarray` via `np.vstack(...)[-MAX_SAMPLES:]`
+  (`MAX_SAMPLES` = 1440 = 2 hours / 5s — both configurable module constants).
+  This is a plain rebuild-and-truncate on every append (not a true circular
+  buffer) — at 1440×2 floats that's trivial, and it's simpler/more obviously
+  correct than hand-rolled wraparound indexing; revisit only if profiling
+  ever says otherwise. Note `psutil.cpu_percent()` is *process-global* state
+  (usage since its own previous call, not per-instance) — fine here since
+  only one `SystemFrame` is ever instantiated, but worth knowing if that
+  ever changes. Like `NetworkFrame`, `update()` is a no-op; sampling is
+  entirely `context()`'s background task, decoupled from the render cycle.
+
+  `_render_chart()` builds a `matplotlib.figure.Figure` + `FigureCanvasAgg`
+  **from scratch on every render call** (not reused/cached across renders,
+  unlike `latency_bar`/`disk_bar`) — deliberately kept simple for this first
+  pass since a tiny axis-off figure is cheap; if this turns out to be too
+  slow on real Pi hardware, the fix is reusing one `Figure`/`Axes` and
+  calling `ax.clear()` + re-plotting each time, the same pattern used
+  elsewhere for `ProgressBar`. It plots two `fill_between` + `plot` series
+  (CPU in `ColourPalette.INFO_TEXT`, memory in `WARNING_TEXT`) with axes
+  fully hidden (`ax.set_axis_off()`), `ylim` fixed to `(0, 100)` (both are
+  percentages) and `xlim` to the actual sample count so far (so the chart
+  fills its width from the start rather than sitting squashed at the left
+  edge until 1440 samples accumulate) — then reads the canvas back via
+  `canvas.buffer_rgba()` into a PIL `Image` and `frame.paste(...)`s it
+  directly onto the `DisplayFrame`. No `pyplot` involved anywhere (the `Figure`
+  object is constructed directly), so there's no global figure-registry state
+  to worry about/leak across renders.
+
+  The disk bar uses `frame.progress.INVERTED_TRAFFIC_LIGHT_PALETTE` (green at
+  100%) since — unlike ping latency — a *high* value (lots of free space) is
+  "good" here; `progress` is set to `usage.free / usage.total` directly (the
+  bar really does show *free* space, not used space, per how this was asked
+  for) each render from a fresh `psutil.disk_usage(self.boot_drive)` call
+  (cheap enough to call directly at render time, not sampled into history).
+
+  `_draw_legend()` shows live "CPU xx% / Mem xx%" text colour-matched to the
+  chart's two series, via `draw_text()`'s `colour=` override parameter (see
+  `frame/text.py` below) rather than adding two new narrowly-specific
+  `FontPalette` entries just for this.
+
+Aside from `NetworkFrame`'s ping monitors and `SystemFrame`'s sampling,
+panels currently do their "update" work at render time rather than in
+`update()` — `update()` exists mainly for panels with more expensive
+per-cycle state refresh, and to give `CanDisplayFrame.display()` a timeout
+hook (see below).
 
 ### `CanDisplayFrame` (`device/protocol.py`)
 
@@ -166,6 +213,7 @@ subclass:
 class PanelType(Enum):
     CLOCK = ClockFrame
     NETWORK = NetworkFrame
+    SYSTEM = SystemFrame
     DEFAULT = CLOCK  # alias, not a distinct member — see below
 
     @classmethod
@@ -175,18 +223,21 @@ class PanelType(Enum):
 
 `DEFAULT = CLOCK` makes `DEFAULT` a Python `Enum` *alias* for `CLOCK` (same
 value ⇒ same member), not a separate entry — `for pt in cls` (and therefore
-`instantiate_mapping()`'s dict) only ever yields `CLOCK` and `NETWORK`, but
-`PanelType.DEFAULT is PanelType.CLOCK` is `True`, so `dynamic_frames[PanelType.DEFAULT]`
-correctly resolves to the same `ClockFrame` instance. To add a new dynamic
-panel: add a `PanelType` member for its `CanGenerateFrame` subclass; it's
-picked up by `instantiate_mapping()` automatically.
+`instantiate_mapping()`'s dict) only ever yields `CLOCK`/`NETWORK`/`SYSTEM`,
+but `PanelType.DEFAULT is PanelType.CLOCK` is `True`, so
+`dynamic_frames[PanelType.DEFAULT]` correctly resolves to the same
+`ClockFrame` instance. To add a new dynamic panel: add a `PanelType` member
+for its `CanGenerateFrame` subclass; it's picked up by
+`instantiate_mapping()` automatically.
 
 ## Buttons → panel switching (`device/pimoroni_displayhatmini.py` + `__main__.py`)
 
 `BUTTON_TO_PANEL_MAPPING: dict[Pin, PanelType]` (in `pimoroni_displayhatmini.py`,
-next to `Pin`) currently maps `BUTTON_A → CLOCK`, `BUTTON_B → NETWORK` (`X`/`Y`
-unmapped for now). `Device.on_button_pressed(*, pin, callback, bouncetime=...)`
-registers `callback(self, channel)` as an `asyncio.Task` via `GPIO.add_event_detect`.
+next to `Pin`) currently maps `BUTTON_A → CLOCK`, `BUTTON_B → NETWORK`,
+`BUTTON_X → SYSTEM` (`Y` unmapped for now).
+`Device.on_button_pressed(*, pin, callback, bouncetime=...)` registers
+`callback` (a plain sync `Callable[[Self, int], None]`, called directly —
+*not* scheduled as an `asyncio.Task`) via `GPIO.add_event_detect`.
 
 **Gotcha:** despite its name, `on_button_pressed` fires on `GPIO.BOTH` edges —
 press *and* release — not just press. Any callback must call
@@ -202,10 +253,10 @@ DeviceClass = pimoroni_displayhatmini.Device
 async with DeviceClass.context():
     device = Device()
     static_frames = []                                    # always shown
-    dynamic_frames = PanelType.instantiate_mapping()       # {CLOCK: ClockFrame(...), NETWORK: NetworkFrame(...)}
+    dynamic_frames = PanelType.instantiate_mapping()       # {CLOCK: ClockFrame(...), NETWORK: ..., SYSTEM: ...}
     panel = CompositeFrame(name=..., members=[*static_frames, dynamic_frames[PanelType.DEFAULT]])
 
-    async def switch_panel(active_device, channel):
+    def switch_panel(active_device, channel):             # sync - see the on_button_pressed gotcha above
         pin = Pin(channel)
         if not active_device.read_button(pin):
             return                                         # ignore the release edge
@@ -261,8 +312,13 @@ To add a new device/screen: subclass `CanDisplayFrame`, implement `context`,
   height; PIL supports more anchor codes than this if another combination is
   needed later — widen the `Literal` in the two `@overload`s and the
   implementation together, all three currently must match. Also supports a
-  `draw_if` predicate to conditionally skip drawing). Fonts are loaded from the
-  separate `rpi_displayhatmini_fonts` data package (`data/rpi_displayhatmini_fonts/`).
+  `draw_if` predicate to conditionally skip drawing). Also takes an optional
+  `colour: ColourPalette | None` that overrides `font`'s own colour for that
+  one call — added so a font/size (e.g. a caption) can be reused in a
+  different colour (e.g. colour-matching a chart legend to its series, in
+  `SystemFrame`) without minting a new narrowly-specific `FontPalette` entry
+  for every font/colour combination. Fonts are loaded from the separate
+  `rpi_displayhatmini_fonts` data package (`data/rpi_displayhatmini_fonts/`).
   `FontPalette.LABEL_TECHNICAL` (blue, same mono face/size as `BODY_TECHNICAL`)
   is the "label" half of a label+value row; `FontPalette.CAPTION_TECHNICAL`
   (grey, same mono face, smaller/16pt) is for small trailing annotations, e.g.
@@ -278,10 +334,10 @@ To add a new device/screen: subclass `CanDisplayFrame`, implement `context`,
   state — the bar doesn't render itself on mutation. `ProgressPalette` holds
   `low`/`mid`/`high` fill colours (binned via `low_threshold`/`high_threshold`,
   default thirds) plus an optional `outline`; which end means "good" is up to
-  the caller (`low`/`high` are purely positional) — `TRAFFIC_LIGHT_PALETTE`
-  (green→yellow→red, using the `ColourPalette.SUCCESS_TEXT`/`WARNING_TEXT`/
-  `ERROR_TEXT` colours) is the only preset so far, used for "low is good"
-  cases like `NetworkFrame`'s latency bars.
+  the caller (`low`/`high` are purely positional) — two presets exist:
+  `TRAFFIC_LIGHT_PALETTE` (green→yellow→red, "low is good", e.g.
+  `NetworkFrame`'s latency bars) and `INVERTED_TRAFFIC_LIGHT_PALETTE`
+  (red→yellow→green, "high is good", e.g. `SystemFrame`'s free-disk-space bar).
 - `utils/futures.py` — `race()`, `timeout()`, and `wait_at_least()` asyncio
   helpers. `timeout` is used by `CanDisplayFrame.display()` to bound panel
   `update()` calls; `wait_at_least` rate-limits a loop iteration to a minimum
@@ -342,12 +398,18 @@ To add a new device/screen: subclass `CanDisplayFrame`, implement `context`,
   composable with other GPIO consumers (documented FIXME at top of file).
 - `fastapi`/`uvicorn`/`httpx2` are declared as dependencies in `pyproject.toml`
   but not yet used anywhere in `src/` — presumably for a planned HTTP control
-  surface. (`asyncping3` *is* now used, by `utils/ping.py`.)
-- `panels/clock/__init__.py`, `panels/network/__init__.py`, `panels/__init__.py`,
-  `device/__init__.py` are empty (no re-exports yet) — import via the
-  submodule path, e.g. `from .panels.clock.frame import ClockFrame`.
-- `BUTTON_TO_PANEL_MAPPING` only covers `BUTTON_A`/`BUTTON_B`; `BUTTON_X`/`BUTTON_Y`
-  are wired up in `Pin`/`on_button_pressed` but not currently mapped to anything.
+  surface. (`asyncping3`, `psutil`, `numpy`, and `matplotlib` *are* all used,
+  by `utils/ping.py` and `panels/system/frame.py` respectively.)
+- `panels/clock/__init__.py`, `panels/network/__init__.py`, `panels/system/__init__.py`,
+  `panels/__init__.py`, `device/__init__.py` are empty (no re-exports yet) —
+  import via the submodule path, e.g. `from .panels.clock.frame import ClockFrame`.
+- `BUTTON_TO_PANEL_MAPPING` only covers `BUTTON_A`/`BUTTON_B`/`BUTTON_X`;
+  `BUTTON_Y` is wired up in `Pin`/`on_button_pressed` but not currently
+  mapped to anything.
+- `SystemFrame._render_chart()` rebuilds its `matplotlib` `Figure` from
+  scratch every render call rather than reusing one — see the note under
+  `SystemFrame` above for why, and the fix if it turns out to matter on
+  real hardware.
 - `builders/lgpio/` is a vendored copy of the `lgpio` C/Python library sources
   (for building `rpi-lgpio`, the Pi 5 GPIO backend named in the `rpi5` optional
   dependency group) — not part of the application code.

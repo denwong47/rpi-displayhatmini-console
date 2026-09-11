@@ -4,6 +4,7 @@ from typing import Self
 from ..frame.protocols import CanGenerateFrame
 from .clock.frame import ClockFrame
 from .network.frame import NetworkFrame
+from .system.frame import SystemFrame
 
 
 class PanelType(Enum):
@@ -13,6 +14,7 @@ class PanelType(Enum):
 
     CLOCK = ClockFrame
     NETWORK = NetworkFrame
+    SYSTEM = SystemFrame
 
     DEFAULT = CLOCK
 

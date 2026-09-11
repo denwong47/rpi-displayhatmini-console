@@ -133,6 +133,7 @@ def draw_text(
     pos: common.Dimensions,
     font: FontPalette,
     anchor: Literal["lt", "rt", "lb", "rb", "mm", "lm"] = ...,
+    colour: common.ColourPalette | None = ...,
     draw_if: Callable[[ImageText.Text], bool],
 ) -> ImageText.Text | None: ...
 
@@ -145,6 +146,7 @@ def draw_text(
     pos: common.Dimensions,
     font: FontPalette,
     anchor: Literal["lt", "rt", "lb", "rb", "mm", "lm"] = ...,
+    colour: common.ColourPalette | None = ...,
     draw_if: None = ...,
 ) -> ImageText.Text: ...
 
@@ -160,6 +162,7 @@ def draw_text(
     # horizontal: lmrs
     # vertical: atmsbd
     anchor: Literal["lt", "rt", "lb", "rb", "mm", "lm"] = "lt",
+    colour: common.ColourPalette | None = None,
     draw_if: Callable[[ImageText.Text], bool] | None = None,
 ) -> ImageText.Text | None:
     """
@@ -176,6 +179,11 @@ def draw_text(
     font : FontPalette
         The font to be used for rendering the text, specified as a member of the
         FontPalette enum.
+    colour : ColourPalette | None, optional
+        Overrides `font`'s own colour for this call only. Useful for reusing a
+        font/size (e.g. a small caption) with a colour that doesn't otherwise
+        warrant its own `FontPalette` entry - e.g. colour-coding a chart's
+        legend to match its plotted series. Defaults to `font`'s own colour.
 
     Returns
     -------
@@ -212,7 +220,7 @@ def draw_text(
     d.text(
         xy=common.dim_to_tuple(pos),
         text=pil_text,
-        fill=font.value.colour.value,
+        fill=(colour or font.value.colour).value,
         anchor=anchor,
     )
     return pil_text

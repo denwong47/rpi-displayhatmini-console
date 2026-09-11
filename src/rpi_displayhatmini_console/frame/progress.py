@@ -51,6 +51,17 @@ red at 100%. Use this where a low value is "good" (e.g. latency); construct
 a `ProgressPalette` with `low`/`high` swapped where a high value is "good".
 """
 
+INVERTED_TRAFFIC_LIGHT_PALETTE = ProgressPalette(
+    low=common.ColourPalette.ERROR_TEXT.value,
+    mid=common.ColourPalette.WARNING_TEXT.value,
+    high=common.ColourPalette.SUCCESS_TEXT.value,
+)
+"""
+The reverse of `TRAFFIC_LIGHT_PALETTE`: red at 0%, yellow around the
+midpoint, green at 100%. Use this where a high value is "good" - e.g. free
+disk space, battery, signal strength.
+"""
+
 
 class ProgressBar(BaseModel):
     """

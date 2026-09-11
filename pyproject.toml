@@ -12,8 +12,11 @@ dependencies = [
     "fastapi[standard]~=0.141.1",
     "httpx2~=2.12.0",
     "loguru~=0.7.3",
+    "matplotlib~=3.11.1",
     "netifaces~=0.11.0",
+    "numpy~=2.5.3",
     "pillow~=12.3.0",
+    "psutil~=7.2.2",
     "pydantic~=2.13.4",
     "st7789~=1.0.1",
     "uvicorn[standard]"
