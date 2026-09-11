@@ -78,3 +78,7 @@ def main():
     """
 
     asyncio.run(display_manager())
+
+
+if __name__ == "__main__":
+    main()
