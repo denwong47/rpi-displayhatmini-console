@@ -308,3 +308,18 @@ To add a new device/screen: subclass `CanDisplayFrame`, implement `context`,
 - `builders/lgpio/` is a vendored copy of the `lgpio` C/Python library sources
   (for building `rpi-lgpio`, the Pi 5 GPIO backend named in the `rpi5` optional
   dependency group) — not part of the application code.
+
+## Running as a service (`systemd/`)
+
+- `rpi-displayhatmini-console.service` — systemd unit; runs the installed
+  `rpi_displayhatmini_console` console-script (from `[project.scripts]` in
+  `pyproject.toml`) as an unprivileged user relying on `gpio`/`spi` group
+  membership for hardware access (not root). `WorkingDirectory`/`ExecStart`
+  paths and the `User`/`Group` are placeholders (`/opt/rpi-displayhatmini-console`,
+  `pi`) — adjust to the actual install location/user.
+- `rpi-displayhatmini-console.env.example` — template for the optional
+  `EnvironmentFile=` (`/etc/default/rpi-displayhatmini-console`) the unit
+  reads `NET_INTERFACES`/`PING_HOSTS` from; the unit still starts fine if
+  this file is absent (`EnvironmentFile=-...`).
+- Not yet written: an install script/doc walking through venv setup on the
+  Pi, `systemctl enable --now`, etc. — currently just the unit + env template.
