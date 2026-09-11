@@ -1,3 +1,7 @@
-from . import futures, interfaces
+from . import futures, interfaces, ping
 
-__all__ = ["interfaces", "futures"]
+__all__ = [
+    "futures",
+    "interfaces",
+    "ping",
+]

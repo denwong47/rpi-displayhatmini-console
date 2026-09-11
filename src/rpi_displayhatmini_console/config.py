@@ -1,8 +1,9 @@
 import os
 from collections.abc import Callable
-from typing import TypeVar, overload
+from typing import TypeVar, cast, overload
 
 import netifaces
+from pydantic import IPvAnyAddress, TypeAdapter
 
 E = TypeVar("E")
 
@@ -65,4 +66,16 @@ NET_INTERFACES: list[str] = split_env("NET_INTERFACES", sep=",", transform=str) 
 List of network interfaces to be used by the application.
 If the NET_INTERFACES environment variable is set, it will be split into a list.
 Otherwise, the list of interfaces will be obtained from netifaces.interfaces().
+"""
+
+PING_HOSTS: list[IPvAnyAddress] = split_env(
+    "PING_HOSTS",
+    sep=",",
+    transform=cast(Callable[[str], IPvAnyAddress], IPvAnyAddress),
+) or [TypeAdapter(IPvAnyAddress).validate_python(s) for s in ["1.1.1.1", "8.8.8.8"]]
+"""
+List of hosts to periodically ping as internet connectivity health checks.
+If the PING_HOSTS environment variable is set, it will be split and each
+entry validated/parsed as an IP address. Otherwise, defaults to Cloudflare's
+and Google's public DNS resolvers.
 """

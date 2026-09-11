@@ -109,9 +109,14 @@ class FontPalette(Enum):
         colour=common.ColourPalette.BODY_TEXT,
     )
     BODY_TECHNICAL = TextFont(
-        path_components=("ShareTechMono-Regular.ttf",),
+        path_components=("IosevkaCharonMono-Light.ttf",),
         size=26,
         colour=common.ColourPalette.BODY_TEXT,
+    )
+    LABEL_TECHNICAL = TextFont(
+        path_components=("IosevkaCharonMono-Light.ttf",),
+        size=26,
+        colour=common.ColourPalette.CLOCK_DATE_TEXT,
     )
 
 
