@@ -43,7 +43,11 @@ class NetworkFrame(CanGenerateFrame):
                 text = f"{interface}: No IP address"
 
             pil_text = draw_text(
-                frame, text=text, pos=pos, font=FontPalette.BODY, anchor=anchor
+                frame,
+                text=text,
+                pos=pos,
+                font=FontPalette.BODY_TECHNICAL,
+                anchor=anchor,
             )
             pos[1] = (
                 round(pil_text.get_bbox(dim_to_tuple(pos), anchor=anchor)[3]) + spacing

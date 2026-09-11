@@ -45,6 +45,8 @@ class ColourPalette(Enum):
     """
 
     BACKGROUND = (0, 0, 0)  # Black
+    CLOCK_DATE_TEXT = (128, 128, 255)  # Blue
+    CLOCK_FACE_TEXT = (255, 255, 255)  # Gray
     TITLE_TEXT = (255, 255, 255)  # White
     BODY_TEXT = (192, 192, 192)  # Light Grey
     WARNING_TEXT = (255, 255, 0)  # Yellow

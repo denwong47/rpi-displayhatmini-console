@@ -8,9 +8,10 @@ global scope with a manager of sorts.
 """
 
 import asyncio
+import contextlib
 from collections.abc import Callable, Coroutine
 from enum import IntEnum
-from typing import Self
+from typing import AsyncContextManager, Self
 
 import RPi.GPIO as GPIO
 from pydantic import Field, model_validator
@@ -66,13 +67,44 @@ class Device(CanDisplayFrame):
 
     st7789: ST7789 | None = Field(default=None, exclude=True)
 
-    @model_validator(mode="before")
     @classmethod
-    def setup(cls, value):
-        GPIO.setwarnings(False)
-        GPIO.setmode(GPIO.BCM)
+    def context(cls) -> AsyncContextManager[None]:
+        """
+        Context manager for the device.
 
-        return value
+        This allows for setup and teardown of resources associated with the
+        device, such as GPIO pin configurations. It is intended to be used as an
+        asynchronous context manager.
+
+        This has to be called prior to instantiating the device, as it sets up
+        the GPIO mode and pin configurations.
+
+        FIXME This context manager currently does not play well with any other
+        device sharing the GPIO pins, as it sets up the GPIO mode and pin
+        configurations.  If you want to use this device alongside others,
+        consider refactoring the GPIO setup to be at global scope with a manager
+        of sorts.
+        """
+
+        @contextlib.asynccontextmanager
+        async def _setup_context():
+            logger.info(
+                "Setting up GPIO resources for Pimoroni Display HAT Mini device."
+            )
+            GPIO.setwarnings(False)
+            GPIO.setmode(GPIO.BCM)
+            try:
+                logger.info(
+                    "Finished setting up GPIO resources for Pimoroni Display HAT Mini device."
+                )
+                yield
+            finally:
+                logger.info(
+                    "Cleaning up GPIO resources for Pimoroni Display HAT Mini device."
+                )
+                GPIO.cleanup()
+
+        return _setup_context()
 
     @model_validator(mode="after")
     def initialize(self) -> Self:
@@ -91,12 +123,13 @@ class Device(CanDisplayFrame):
 
         GPIO.setup(Pin.BACKLIGHT, GPIO.OUT)
         self.backlight_pwm.start(100)
+        self.set_backlight(1.0)
 
         self.st7789 = ST7789(
             port=Pin.SPI_PORT,
             cs=Pin.SPI_CS,
             dc=Pin.SPI_DC,
-            backlight=Pin.BACKLIGHT,
+            backlight=None,
             width=self.dimensions[0],
             height=self.dimensions[1],
             rotation=180,
@@ -104,9 +137,6 @@ class Device(CanDisplayFrame):
         )
 
         return self
-
-    def __del__(self):
-        GPIO.cleanup()
 
     def set_led(self, r=0, g=0, b=0):
         if r < 0.0 or r > 1.0:

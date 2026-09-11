@@ -88,14 +88,29 @@ class FontPalette(Enum):
     Each font is represented by its file path.
     """
 
+    CLOCK_DATE = TextFont(
+        path_components=("SmoochSans-VariableFont_wght.ttf",),
+        size=48,
+        colour=common.ColourPalette.CLOCK_DATE_TEXT,
+    )
+    CLOCK_FACE = TextFont(
+        path_components=("SmoochSans-VariableFont_wght.ttf",),
+        size=96,
+        colour=common.ColourPalette.CLOCK_FACE_TEXT,
+    )
     TITLE = TextFont(
         path_components=("SmoochSans-VariableFont_wght.ttf",),
-        size=18,
+        size=48,
         colour=common.ColourPalette.TITLE_TEXT,
     )
     BODY = TextFont(
         path_components=("SmoochSans-VariableFont_wght.ttf",),
-        size=12,
+        size=32,
+        colour=common.ColourPalette.BODY_TEXT,
+    )
+    BODY_TECHNICAL = TextFont(
+        path_components=("ShareTechMono-Regular.ttf",),
+        size=26,
         colour=common.ColourPalette.BODY_TEXT,
     )
 
@@ -187,7 +202,7 @@ def draw_text(
     d.text(
         xy=common.dim_to_tuple(pos),
         text=pil_text,
-        # fill=font.value.colour.value,
+        fill=font.value.colour.value,
         anchor=anchor,
     )
     return pil_text

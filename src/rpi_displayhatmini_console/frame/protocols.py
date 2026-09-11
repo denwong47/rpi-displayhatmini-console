@@ -44,7 +44,9 @@ class CanGenerateFrame(BaseModel):
         """
         raise NotImplementedError("Subclasses must implement the _render method.")
 
-    def render(self, *, frame: common.DisplayFrame | None = None):
+    def render(
+        self, *, frame: common.DisplayFrame | None = None
+    ) -> common.DisplayFrame:
         """
         Render a display frame. If no frame is provided, a new frame with default
         dimensions will be created.
@@ -66,7 +68,9 @@ class CanGenerateFrame(BaseModel):
         if frame is None:
             frame = common.new_frame()
 
-        return self._render(frame=frame)
+        self._render(frame=frame)
+
+        return frame
 
     def compose(self, *others: "CanGenerateFrame", name: str) -> "CompositeFrame":
         """

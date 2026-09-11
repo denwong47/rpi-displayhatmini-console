@@ -31,14 +31,27 @@ class ClockFrame(CanGenerateFrame):
         pass
 
     def _render(self, *, frame: DisplayFrame):
+        spacing = -16
         pos = [frame.width // 2, frame.height // 2]  # Center of the frame
-        anchor: Literal["mm"] = "mm"  # left-top anchor for text placement
+        anchor: Literal["mm"] = "mm"  # middle-middle anchor for text placement
 
         current_time = datetime.now(tz=self.tzinfo)
         show_colon = current_time.second % 2 == 0  # Blink colon every second
-        time_format = "%H:%M:%S" if show_colon else "%H:%M %S"
+        time_format = "%H:%M" if show_colon else "%H %M"
         time_string = current_time.strftime(time_format)
 
         draw_text(
-            frame, text=time_string, pos=pos, font=FontPalette.TITLE, anchor=anchor
+            frame,
+            text=time_string,
+            pos=[pos[0], pos[1] - (FontPalette.CLOCK_DATE.value.size + spacing) // 2],
+            font=FontPalette.CLOCK_FACE,
+            anchor=anchor,
+        )
+
+        draw_text(
+            frame,
+            text=current_time.strftime("%a %d %b"),
+            pos=[pos[0], pos[1] + (FontPalette.CLOCK_FACE.value.size + spacing) // 2],
+            font=FontPalette.CLOCK_DATE,
+            anchor=anchor,
         )

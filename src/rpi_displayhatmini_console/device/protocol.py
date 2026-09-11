@@ -1,4 +1,4 @@
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, AsyncContextManager
 
 from pydantic import BaseModel
 
@@ -19,6 +19,16 @@ class CanDisplayFrame(BaseModel):
     model_config = common.DEVICE_MODEL_CONFIG
 
     dimensions: tuple[int, int]
+
+    @classmethod
+    def context(cls) -> AsyncContextManager[None]:
+        """
+        Context manager for the device.
+
+        This method is intended to be used as an asynchronous context manager,
+        allowing for setup and teardown of resources associated with the device.
+        """
+        raise NotImplementedError("Subclasses must implement the context method.")
 
     @classmethod
     def new_frame(cls) -> "DisplayFrame":
