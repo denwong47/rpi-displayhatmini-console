@@ -19,6 +19,7 @@ from ST7789 import ST7789
 
 from ..frame.common import DisplayFrame
 from ..logger import logger
+from ..panels.types import PanelType
 from .protocol import CanDisplayFrame
 
 
@@ -42,6 +43,15 @@ class Pin(IntEnum):
     SPI_DC = 9
     BACKLIGHT = 13
 
+
+BUTTON_TO_PANEL_MAPPING: dict[Pin, PanelType] = {
+    Pin.BUTTON_A: PanelType.CLOCK,
+    Pin.BUTTON_B: PanelType.NETWORK,
+}
+"""
+A mapping of which button corresponds to which panel type. This allows for easy navigation
+between different panels on the Pimoroni Display HAT Mini using the physical buttons.
+"""
 
 DIMENSIONS = (320, 240)
 
