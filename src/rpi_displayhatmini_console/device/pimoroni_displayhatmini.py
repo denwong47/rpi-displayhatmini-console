@@ -7,9 +7,8 @@ use this device alongside others, consider refactoring the GPIO setup to be at
 global scope with a manager of sorts.
 """
 
-import asyncio
 import contextlib
-from collections.abc import Callable, Coroutine
+from collections.abc import Callable
 from enum import IntEnum
 from typing import AsyncContextManager, Self
 
@@ -181,7 +180,7 @@ class Device(CanDisplayFrame):
         self,
         *,
         pin: Pin,
-        callback: Callable[[Self, int], Coroutine],
+        callback: Callable[[Self, int], None],
         bouncetime: int = -666,
     ):
         if pin not in (Pin.BUTTON_A, Pin.BUTTON_B, Pin.BUTTON_X, Pin.BUTTON_Y):
@@ -195,10 +194,7 @@ class Device(CanDisplayFrame):
                 button=pin.name,
                 pin=channel,
             )
-            asyncio.create_task(
-                callback(self, channel),
-                name=f"button-{pin.name.lower().replace('_', '-')}-callback",
-            )
+            callback(self, channel)
 
         GPIO.add_event_detect(
             pin, GPIO.BOTH, callback=button_callback, bouncetime=bouncetime

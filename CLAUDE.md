@@ -40,11 +40,16 @@ Public API built on top of those hooks:
 
 `CompositeFrame` is itself a `CanGenerateFrame` whose `members: list[CanGenerateFrame]`
 are updated concurrently (`asyncio.gather`) and rendered in sequence onto the
-same frame. It also overrides `context()` to enter every member's context via
-an internal `AsyncExitStack`, so composing frame generators composes their
-background-task lifecycles too. This is how multiple panels get combined into
-one screen — `__main__.py` wraps `ClockFrame` + `NetworkFrame` in a
-`CompositeFrame` named `"displayhat-mini-panel"`.
+same frame — members later in the list draw on top of earlier ones, so members
+that occupy the same screen space will visually overlap. This is how panels
+get combined into one screen: `__main__.py` builds a single `CompositeFrame`
+named `"displayhat-mini-panel"` and, by construction, only ever puts *one*
+full-screen "dynamic" panel in `members` at a time (see `PanelType` and
+"How it's wired together" below) — that's what keeps `ClockFrame` and
+`NetworkFrame` from being drawn on top of each other.
+`CompositeFrame` also overrides `context()` to enter every member's context
+via an internal `AsyncExitStack`, so composing frame generators composes
+their background-task lifecycles too.
 
 Every `CanGenerateFrame` has a required `name: str` field (used for
 identification/debugging/logging).
@@ -64,15 +69,16 @@ identification/debugging/logging).
 
   Each row is drawn via the private `_draw_row()` helper: the label in
   `FontPalette.LABEL_TECHNICAL` (blue, constant-width ShareTechMono), then the
-  value immediately after it (offset by the label's measured
-  `ImageText.Text.get_length()` plus `LABEL_VALUE_GAP`) in the existing
-  `FontPalette.BODY_TECHNICAL` (grey). `_draw_title()` draws each section
-  heading in `FontPalette.TITLE`. Both loops stop (and log a warning) if a row
-  would exceed the frame height.
+  value starting at a fixed minimum column offset (`max(label length, 100px)`
+  + `LABEL_VALUE_GAP`, so values line up in a column even when labels differ
+  in length) in the existing `FontPalette.BODY_TECHNICAL` (grey). `_draw_title()`
+  draws each section heading in `FontPalette.TITLE`. Both loops stop (and log
+  a warning) if a row would exceed the frame height.
 
   `update()` is a no-op — interfaces/pings aren't polled per-cycle. Instead,
   `context()` starts one background `asyncio.Task` per host in `ping_history`
-  running `utils.ping.recurring_ping_host()` forever, writing each result into
+  running `utils.ping.recurring_ping_host(host, min_interval=PING_INTERVAL)`
+  (module constant, default 5s) forever, writing each result into
   `self.ping_history[host]`; tasks are cancelled and awaited on exit. `_render`
   only ever reads the latest cached `PingResponse` — it never blocks on the
   network.
@@ -120,6 +126,55 @@ Both protocol classes use a shared camelCase-alias Pydantic `ConfigDict`
 currently identical) and `arbitrary_types_allowed=True` so non-pydantic types
 (PIL `Image`, `GPIO.PWM`, `ST7789`) can be stored as fields.
 
+## Static vs. Dynamic panels, and `PanelType` (`panels/types.py`)
+
+Panels are split into two roles (this is a usage convention `__main__.py`
+applies on top of `CanGenerateFrame`, not a distinct protocol type):
+
+- **Static** — always rendered, regardless of what else is showing. Meant for
+  things like a persistent status bar overlaid on every screen. Currently
+  none exist (`static_frames = []` in `__main__.py`); the plumbing is there
+  for when one is added.
+- **Dynamic** — full-screen panels the user switches between with the
+  buttons; only *one* is ever in the composite's `members` at a time (this is
+  literally what prevents `ClockFrame` and `NetworkFrame` from overlapping —
+  see `CompositeFrame` above).
+
+`PanelType` is an `Enum` mapping a panel identity to its `CanGenerateFrame`
+subclass:
+
+```python
+class PanelType(Enum):
+    CLOCK = ClockFrame
+    NETWORK = NetworkFrame
+    DEFAULT = CLOCK  # alias, not a distinct member — see below
+
+    @classmethod
+    def instantiate_mapping(cls) -> dict[Self, CanGenerateFrame]:
+        return {pt: pt.value(name=pt.name.lower()) for pt in cls}
+```
+
+`DEFAULT = CLOCK` makes `DEFAULT` a Python `Enum` *alias* for `CLOCK` (same
+value ⇒ same member), not a separate entry — `for pt in cls` (and therefore
+`instantiate_mapping()`'s dict) only ever yields `CLOCK` and `NETWORK`, but
+`PanelType.DEFAULT is PanelType.CLOCK` is `True`, so `dynamic_frames[PanelType.DEFAULT]`
+correctly resolves to the same `ClockFrame` instance. To add a new dynamic
+panel: add a `PanelType` member for its `CanGenerateFrame` subclass; it's
+picked up by `instantiate_mapping()` automatically.
+
+## Buttons → panel switching (`device/pimoroni_displayhatmini.py` + `__main__.py`)
+
+`BUTTON_TO_PANEL_MAPPING: dict[Pin, PanelType]` (in `pimoroni_displayhatmini.py`,
+next to `Pin`) currently maps `BUTTON_A → CLOCK`, `BUTTON_B → NETWORK` (`X`/`Y`
+unmapped for now). `Device.on_button_pressed(*, pin, callback, bouncetime=...)`
+registers `callback(self, channel)` as an `asyncio.Task` via `GPIO.add_event_detect`.
+
+**Gotcha:** despite its name, `on_button_pressed` fires on `GPIO.BOTH` edges —
+press *and* release — not just press. Any callback must call
+`device.read_button(pin)` itself and bail out if it's not currently pressed;
+`__main__.py`'s `switch_panel` does exactly this. Don't assume one call ==
+one press.
+
 ## How it's wired together (`__main__.py`)
 
 ```
@@ -127,25 +182,49 @@ DeviceClass = pimoroni_displayhatmini.Device
 
 async with DeviceClass.context():
     device = Device()
-    frames = [ClockFrame(...), NetworkFrame(...)]
-    panel = CompositeFrame(name=..., members=frames)
+    static_frames = []                                    # always shown
+    dynamic_frames = PanelType.instantiate_mapping()       # {CLOCK: ClockFrame(...), NETWORK: NetworkFrame(...)}
+    panel = CompositeFrame(name=..., members=[*static_frames, dynamic_frames[PanelType.DEFAULT]])
+
+    async def switch_panel(active_device, channel):
+        pin = Pin(channel)
+        if not active_device.read_button(pin):
+            return                                         # ignore the release edge
+        panel_type = BUTTON_TO_PANEL_MAPPING.get(pin)
+        if panel_type is None:
+            return                                         # button isn't mapped
+        panel.members = [*static_frames, dynamic_frames[panel_type]]
 
     async with AsyncExitStack() as stack:
-        for f in frames:
-            await stack.enter_async_context(f.context())
+        for f in [*static_frames, *dynamic_frames.values()]:
+            await stack.enter_async_context(f.context())   # ALL dynamic frames, not just the active one
+
+        for pin in BUTTON_TO_PANEL_MAPPING:
+            await device.on_button_pressed(pin=pin, callback=switch_panel)
 
         loop:
             await device.display(frame_generator=panel)
             sleep until next 1s tick
 ```
 
-The `AsyncExitStack` enters each panel's instance `context()` once, before the
-loop starts, so any background tasks a panel owns (e.g. `NetworkFrame`'s ping
-monitors) are running for the whole session and get torn down on exit/exception.
+Two things worth calling out about this shape:
+
+- Every dynamic frame's `context()` is entered up front — not just the
+  currently-active one — so e.g. `NetworkFrame`'s ping monitors keep running
+  (and its `ping_history` stays warm) even while `ClockFrame` is on-screen,
+  instead of restarting cold every time the user switches to it.
+- `panel.members` is a plain mutable Pydantic field; `switch_panel` reassigns
+  it directly (`panel.members = [...]`, not `panel = CompositeFrame(...)`) —
+  `panel` is the same object the render loop already holds a reference to, so
+  the very next `device.display(frame_generator=panel)` picks up the change
+  with no extra plumbing. There's no `validate_assignment` on this model, so
+  this is a cheap plain attribute set, not a revalidation.
 
 To add a new panel: subclass `CanGenerateFrame`, implement `update`/`_render`
-(and `context()` if it needs background tasks/resources), add it to the
-`frames` list in `display_manager()` (or compose it separately).
+(and `context()` if it needs background tasks/resources); for a static panel,
+add it to `static_frames`; for a dynamic one, add a `PanelType` member (see
+above) and, if it should be reachable by a button, an entry in
+`BUTTON_TO_PANEL_MAPPING`.
 
 To add a new device/screen: subclass `CanDisplayFrame`, implement `context`,
 `_display_frame`, and set `DeviceClass` in `__main__.py`.
@@ -191,8 +270,13 @@ To add a new device/screen: subclass `CanDisplayFrame`, implement `context`,
   autodetected physical interfaces excluding loopback/docker/veth/bridge/vpn-ish
   names), `PING_HOSTS: list[IPvAnyAddress]` (from `PING_HOSTS` env var — each
   entry parsed/validated via `split_env(..., transform=IPvAnyAddress)` — default
-  `1.1.1.1,8.8.8.8`; consumed by `NetworkFrame`'s connectivity section, keyed
-  the same way in `ping_history`), and the `split_env()` helper behind both.
+  `1.1.1.1,8.8.8.8`, built via `TypeAdapter(IPvAnyAddress).validate_python(...)`;
+  consumed by `NetworkFrame`'s connectivity section, keyed the same way in
+  `ping_history`), and the `split_env()` helper behind both. Note: calling
+  `IPvAnyAddress(...)` directly *works* at runtime (it validates and returns
+  the parsed `IPv4Address`/`IPv6Address`), but its declared return type doesn't
+  match `Callable[[str], E]`'s `E`, hence the `cast(...)` around it passed as
+  `transform=` and the `TypeAdapter` used for the literal default values.
 - `logger.py` — re-exports loguru's `logger` as-is (no `logger.add()`/`logger.remove()`
   customization). loguru's default sink already writes DEBUG+ to stderr, so
   this is sufficient; a customized sink here must be preceded by `logger.remove()`
@@ -201,14 +285,26 @@ To add a new device/screen: subclass `CanDisplayFrame`, implement `context`,
 ## Known rough edges / incomplete areas
 
 - `tests/` exists but is empty — no test coverage yet.
+- **This dev sandbox cannot import `device/pimoroni_displayhatmini.py` at
+  all**, let alone run it: `import RPi.GPIO` (actually the `rpi-lgpio` Pi 5
+  backend here) fails with `ImportError: liblgpio.so.1: cannot open shared
+  object file` (the native lib from vendored `builders/lgpio/` isn't built in
+  this environment), and `Device.initialize()` also opens a real ST7789 SPI
+  device. Verifying anything in this module — including the button→panel
+  wiring in `__main__.py` — needs either the real Pi, or stubbing
+  `sys.modules["RPi.GPIO"]`/`sys.modules["ST7789"]` with fakes before import
+  (done once, ad hoc, to verify the button-switching logic; not currently a
+  committed test).
 - `device/pimoroni_displayhatmini.py` GPIO setup is global and not
   composable with other GPIO consumers (documented FIXME at top of file).
 - `fastapi`/`uvicorn`/`httpx2` are declared as dependencies in `pyproject.toml`
   but not yet used anywhere in `src/` — presumably for a planned HTTP control
   surface. (`asyncping3` *is* now used, by `utils/ping.py`.)
-- `panels/clock/__init__.py`, `panels/network/__init__.py`, `device/__init__.py`
-  are empty (no re-exports yet) — import via the submodule path, e.g.
-  `from .panels.clock.frame import ClockFrame`.
+- `panels/clock/__init__.py`, `panels/network/__init__.py`, `panels/__init__.py`,
+  `device/__init__.py` are empty (no re-exports yet) — import via the
+  submodule path, e.g. `from .panels.clock.frame import ClockFrame`.
+- `BUTTON_TO_PANEL_MAPPING` only covers `BUTTON_A`/`BUTTON_B`; `BUTTON_X`/`BUTTON_Y`
+  are wired up in `Pin`/`on_button_pressed` but not currently mapped to anything.
 - `builders/lgpio/` is a vendored copy of the `lgpio` C/Python library sources
   (for building `rpi-lgpio`, the Pi 5 GPIO backend named in the `rpi5` optional
   dependency group) — not part of the application code.
