@@ -1,7 +1,7 @@
 import asyncio
 import contextlib
 import itertools
-from typing import AsyncContextManager, override
+from typing import override
 
 from pydantic import BaseModel
 
@@ -27,7 +27,7 @@ class CanGenerateFrame(BaseModel):
     generator and can be useful for debugging or logging purposes.
     """
 
-    def context(self) -> AsyncContextManager[None]:
+    def context(self) -> contextlib.AbstractAsyncContextManager[None]:
         """
         Context manager for this frame generator instance.
 
@@ -159,7 +159,7 @@ class CompositeFrame(CanGenerateFrame):
     """
 
     @override
-    def context(self) -> AsyncContextManager[None]:
+    def context(self) -> contextlib.AbstractAsyncContextManager[None]:
         """
         Context manager for the composite frame generator.
 

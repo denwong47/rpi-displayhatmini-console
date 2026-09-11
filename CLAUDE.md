@@ -64,16 +64,35 @@ identification/debugging/logging).
     label (interface name) + value (its IP, live via `utils.interfaces.get_ip_addresses()`
     in the `ip_addresses` property, read at render time).
   - **"Connectivity"** — one row per configured health-check host
-    (`config.PING_HOSTS`), label (host) + value (avg/max latency in ms, or
-    "unreachable"), derived from `ping_history[host].summary`.
+    (`config.PING_HOSTS`), label (host) + a `frame.progress.ProgressBar`
+    (see below) showing latency instead of a raw ms value: 0ms → 0%,
+    `LATENCY_FULL_SCALE_MS` (100ms) or above → 100%; a host with no
+    successful ping yet reads 100% (worst case), via `_latency_progress()` —
+    plus the actual "avg/max ms" (or "offline") trailing the bar in small
+    `FontPalette.CAPTION_TECHNICAL` text, via `_format_latency()`. ("offline"
+    rather than the more obvious "unreachable" specifically because it has to
+    fit in the leftover width after the label column and bar — an 11-char
+    word didn't, and got silently clipped by the frame edge until caught by
+    an actual render.)
 
-  Each row is drawn via the private `_draw_row()` helper: the label in
-  `FontPalette.LABEL_TECHNICAL` (blue, constant-width ShareTechMono), then the
-  value starting at a fixed minimum column offset (`max(label length, 100px)`
-  + `LABEL_VALUE_GAP`, so values line up in a column even when labels differ
-  in length) in the existing `FontPalette.BODY_TECHNICAL` (grey). `_draw_title()`
-  draws each section heading in `FontPalette.TITLE`. Both loops stop (and log
-  a warning) if a row would exceed the frame height.
+  Rows are drawn via `_draw_row()` (Interfaces: label + text value) or
+  `_draw_latency_row()` (Connectivity: label + `ProgressBar` + trailing
+  caption) — both use `FontPalette.LABEL_TECHNICAL` (blue, constant-width
+  mono) for the label, then start the value/bar at a shared fixed
+  minimum column offset (`max(label length, LABEL_COLUMN_WIDTH)` +
+  `LABEL_VALUE_GAP`, so both sections' values line up in one column
+  regardless of label length). `_draw_title()` draws each section heading in
+  `FontPalette.TITLE`. All loops stop (and log a warning) if a row would
+  exceed the frame height — but note this only guards *vertical* overflow;
+  nothing currently guards horizontal overflow off the right edge, so a long
+  enough trailing caption (or label) can still get silently clipped rather
+  than wrapping or erroring — worth remembering before widening any of this
+  row's text.
+
+  `latency_bar: ProgressBar` is a single reusable instance (`exclude`d from
+  the model's own serialization) — `_draw_latency_row()` overwrites its
+  `.progress` and re-renders it once per host per frame, rather than
+  constructing a new `ProgressBar` per host per frame.
 
   `update()` is a no-op — interfaces/pings aren't polled per-cycle. Instead,
   `context()` starts one background `asyncio.Task` per host in `ping_history`
@@ -232,13 +251,37 @@ To add a new device/screen: subclass `CanDisplayFrame`, implement `context`,
 ## Supporting modules
 
 - `frame/common.py` — `DisplayFrame` type alias (PIL `Image`), `Dimensions`,
-  `ColourPalette` enum (RGB tuples for text roles), `new_frame()`, `dim_to_tuple()`.
+  `ColourPalette` enum (RGB tuples for text/fill roles — includes a full
+  "traffic light" trio, `SUCCESS_TEXT`/`WARNING_TEXT`/`ERROR_TEXT`, reused by
+  `frame/progress.py`'s default palette), `new_frame()`, `dim_to_tuple()`.
 - `frame/text.py` — `FontPalette` enum of `TextFont` (font file + size + colour)
-  and `draw_text()` helper (wraps `PIL.ImageDraw`/`ImageText`, supports a
+  and `draw_text()` helper (wraps `PIL.ImageDraw`/`ImageText`; `anchor` accepts
+  `"lt"/"rt"/"lb"/"rb"/"mm"/"lm"` — `"lm"` (left-middle) added specifically to
+  vertically-center a trailing caption against a `ProgressBar` of different
+  height; PIL supports more anchor codes than this if another combination is
+  needed later — widen the `Literal` in the two `@overload`s and the
+  implementation together, all three currently must match. Also supports a
   `draw_if` predicate to conditionally skip drawing). Fonts are loaded from the
   separate `rpi_displayhatmini_fonts` data package (`data/rpi_displayhatmini_fonts/`).
-  `FontPalette.LABEL_TECHNICAL` (blue, same ShareTechMono/size as
-  `BODY_TECHNICAL`) is the "label" half of a label+value row, e.g. in `NetworkFrame`.
+  `FontPalette.LABEL_TECHNICAL` (blue, same mono face/size as `BODY_TECHNICAL`)
+  is the "label" half of a label+value row; `FontPalette.CAPTION_TECHNICAL`
+  (grey, same mono face, smaller/16pt) is for small trailing annotations, e.g.
+  `NetworkFrame`'s "avg/max ms" text after its latency bar. Note: nothing here
+  measures whether text will fit before drawing it — text that runs past the
+  frame's right edge is just silently clipped, not wrapped or resized.
+- `frame/progress.py` — `ProgressBar`: a rectangle "traffic light" progress
+  bar for a `DisplayFrame`. `progress: float` (0–1, bounds-validated) is a
+  plain mutable field — this model turns on `validate_assignment` specifically
+  so that mutating `.progress` directly stays safe, instead of needing a
+  setter method or a fresh instance every frame. `render(frame, *, pos, size)`
+  is called explicitly by the owner whenever it wants to draw the current
+  state — the bar doesn't render itself on mutation. `ProgressPalette` holds
+  `low`/`mid`/`high` fill colours (binned via `low_threshold`/`high_threshold`,
+  default thirds) plus an optional `outline`; which end means "good" is up to
+  the caller (`low`/`high` are purely positional) — `TRAFFIC_LIGHT_PALETTE`
+  (green→yellow→red, using the `ColourPalette.SUCCESS_TEXT`/`WARNING_TEXT`/
+  `ERROR_TEXT` colours) is the only preset so far, used for "low is good"
+  cases like `NetworkFrame`'s latency bars.
 - `utils/futures.py` — `race()`, `timeout()`, and `wait_at_least()` asyncio
   helpers. `timeout` is used by `CanDisplayFrame.display()` to bound panel
   `update()` calls; `wait_at_least` rate-limits a loop iteration to a minimum

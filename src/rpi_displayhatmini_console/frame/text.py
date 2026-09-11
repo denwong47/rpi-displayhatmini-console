@@ -118,6 +118,11 @@ class FontPalette(Enum):
         size=26,
         colour=common.ColourPalette.CLOCK_DATE_TEXT,
     )
+    CAPTION_TECHNICAL = TextFont(
+        path_components=("IosevkaCharonMono-Light.ttf",),
+        size=16,
+        colour=common.ColourPalette.BODY_TEXT,
+    )
 
 
 @overload
@@ -127,7 +132,7 @@ def draw_text(
     text: str,
     pos: common.Dimensions,
     font: FontPalette,
-    anchor: Literal["lt", "rt", "lb", "rb", "mm"] = ...,
+    anchor: Literal["lt", "rt", "lb", "rb", "mm", "lm"] = ...,
     draw_if: Callable[[ImageText.Text], bool],
 ) -> ImageText.Text | None: ...
 
@@ -139,7 +144,7 @@ def draw_text(
     text: str,
     pos: common.Dimensions,
     font: FontPalette,
-    anchor: Literal["lt", "rt", "lb", "rb", "mm"] = ...,
+    anchor: Literal["lt", "rt", "lb", "rb", "mm", "lm"] = ...,
     draw_if: None = ...,
 ) -> ImageText.Text: ...
 
@@ -154,7 +159,7 @@ def draw_text(
     # https://pillow.readthedocs.io/en/stable/handbook/text-anchors.html
     # horizontal: lmrs
     # vertical: atmsbd
-    anchor: Literal["lt", "rt", "lb", "rb", "mm"] = "lt",
+    anchor: Literal["lt", "rt", "lb", "rb", "mm", "lm"] = "lt",
     draw_if: Callable[[ImageText.Text], bool] | None = None,
 ) -> ImageText.Text | None:
     """

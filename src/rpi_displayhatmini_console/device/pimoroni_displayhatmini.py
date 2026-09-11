@@ -10,7 +10,7 @@ global scope with a manager of sorts.
 import contextlib
 from collections.abc import Callable
 from enum import IntEnum
-from typing import AsyncContextManager, Self
+from typing import Self
 
 import RPi.GPIO as GPIO
 from pydantic import Field, model_validator
@@ -81,7 +81,7 @@ class Device(CanDisplayFrame):
     st7789: ST7789 | None = Field(default=None, exclude=True)
 
     @classmethod
-    def context(cls) -> AsyncContextManager[None]:
+    def context(cls) -> contextlib.AbstractAsyncContextManager[None]:
         """
         Context manager for the device.
 

@@ -1,4 +1,5 @@
-from typing import TYPE_CHECKING, AsyncContextManager
+import contextlib
+from typing import TYPE_CHECKING
 
 from pydantic import BaseModel
 
@@ -21,7 +22,7 @@ class CanDisplayFrame(BaseModel):
     dimensions: tuple[int, int]
 
     @classmethod
-    def context(cls) -> AsyncContextManager[None]:
+    def context(cls) -> contextlib.AbstractAsyncContextManager[None]:
         """
         Context manager for the device.
 

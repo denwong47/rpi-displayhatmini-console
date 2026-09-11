@@ -1,19 +1,38 @@
 import asyncio
 import contextlib
 from ipaddress import IPv4Address, IPv6Address
-from typing import AsyncContextManager, Literal, override
+from typing import Literal, override
 
 from pydantic import Field, IPvAnyAddress
 
 from ... import config, logger, utils
 from ...frame.common import DisplayFrame, dim_to_tuple
+from ...frame.progress import ProgressBar
 from ...frame.protocols import CanGenerateFrame
 from ...frame.text import FontPalette, draw_text
 from ...utils.ping import PingResponse
 
+LABEL_COLUMN_WIDTH = 100
+"""
+Minimum width, in pixels, reserved for a row's label column, so that values
+(and the latency bar) start at a consistent x-offset regardless of label length.
+"""
+
 LABEL_VALUE_GAP = 8
 """
 Horizontal gap, in pixels, between a row's label and its value.
+"""
+
+LATENCY_BAR_SIZE = (120, 18)
+"""
+(width, height), in pixels, of the latency progress bar in the Connectivity
+section.
+"""
+
+LATENCY_FULL_SCALE_MS = 100.0
+"""
+Mean round-trip latency, in milliseconds, at or above which the latency
+progress bar reads 100% (fully "bad"). 0ms reads 0% ("perfect").
 """
 
 PING_INTERVAL = 5
@@ -52,8 +71,19 @@ class NetworkFrame(CanGenerateFrame):
         ),
     )
 
+    latency_bar: ProgressBar = Field(
+        default_factory=ProgressBar,
+        exclude=True,
+        description=(
+            "Reusable progress bar for rendering each host's latency in the "
+            "Connectivity section - its `progress` is overwritten and it is "
+            "re-rendered once per host per frame, rather than a new "
+            "`ProgressBar` being instantiated per host per frame."
+        ),
+    )
+
     @override
-    def context(self) -> AsyncContextManager[None]:
+    def context(self) -> contextlib.AbstractAsyncContextManager[None]:
         """
         Start a background ping task for each configured connectivity
         health-check host (see `config.PING_HOSTS`), for as long as this
@@ -116,14 +146,27 @@ class NetworkFrame(CanGenerateFrame):
         pos[1] = self._draw_title(frame, pos=pos, text="Connectivity")
         pos[1] += 8
         for host, response in self.ping_history.items():
-            value = self._format_latency(response)
-
-            pos[1] = self._draw_row(frame, pos=pos, label=str(host), value=value)
+            pos[1] = self._draw_latency_row(
+                frame, pos=pos, host=host, response=response
+            )
             if pos[1] >= frame.height:
                 logger.warning(
                     "Exceeded frame height while rendering connectivity status. Stopping rendering."
                 )
                 return
+
+    @staticmethod
+    def _latency_progress(response: PingResponse) -> float:
+        """
+        Map a ping response's rolling mean latency to a [0, 1] progress
+        value: 0ms is 0.0, `LATENCY_FULL_SCALE_MS` (or above) is 1.0.
+        A host with no successful pings yet is treated as the worst case (1.0).
+        """
+        mean_rtt = response.summary.mean_rtt
+        if mean_rtt is None:
+            return 1.0
+
+        return min(1.0, (mean_rtt * 1000) / LATENCY_FULL_SCALE_MS)
 
     @staticmethod
     def _format_latency(response: PingResponse) -> str:
@@ -134,9 +177,63 @@ class NetworkFrame(CanGenerateFrame):
         """
         summary = response.summary
         if summary.mean_rtt is None or summary.max_rtt is None:
-            return "unreachable"
+            return "offline"
 
         return f"{summary.mean_rtt * 1000:.0f}/{summary.max_rtt * 1000:.0f} ms"
+
+    def _draw_latency_row(
+        self,
+        frame: DisplayFrame,
+        *,
+        pos: list[int],
+        host: IPvAnyAddress,
+        response: PingResponse,
+    ) -> int:
+        """
+        Draw a single connectivity row: the host in the constant-width blue
+        label font, a latency progress bar, then the "avg/max ms" latency (or
+        "unreachable") trailing it in small caption text.
+
+        Returns
+        -------
+        int
+            The y-coordinate at which the next line should be drawn.
+        """
+        anchor: Literal["lt"] = "lt"
+        spacing = 1
+        bar_width, bar_height = LATENCY_BAR_SIZE
+
+        label_text = draw_text(
+            frame,
+            text=str(host),
+            pos=pos,
+            font=FontPalette.LABEL_TECHNICAL,
+            anchor=anchor,
+        )
+        bar_pos = [
+            pos[0]
+            + max(round(label_text.get_length()), LABEL_COLUMN_WIDTH)
+            + LABEL_VALUE_GAP,
+            pos[1],
+        ]
+
+        self.latency_bar.progress = self._latency_progress(response)
+        self.latency_bar.render(frame, pos=bar_pos, size=LATENCY_BAR_SIZE)
+
+        draw_text(
+            frame,
+            text=self._format_latency(response),
+            pos=[
+                bar_pos[0] + bar_width + LABEL_VALUE_GAP,
+                bar_pos[1] + bar_height // 2,
+            ],
+            font=FontPalette.CAPTION_TECHNICAL,
+            anchor="lm",
+        )
+
+        return (
+            max(FontPalette.LABEL_TECHNICAL.value.size, bar_height) + pos[1] + spacing
+        )
 
     @staticmethod
     def _draw_title(frame: DisplayFrame, *, pos: list[int], text: str) -> int:
@@ -176,7 +273,9 @@ class NetworkFrame(CanGenerateFrame):
             frame, text=label, pos=pos, font=FontPalette.LABEL_TECHNICAL, anchor=anchor
         )
         value_pos = [
-            pos[0] + max(round(label_text.get_length()), 100) + LABEL_VALUE_GAP,
+            pos[0]
+            + max(round(label_text.get_length()), LABEL_COLUMN_WIDTH)
+            + LABEL_VALUE_GAP,
             pos[1],
         ]
         draw_text(

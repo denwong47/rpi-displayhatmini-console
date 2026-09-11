@@ -49,6 +49,7 @@ class ColourPalette(Enum):
     CLOCK_FACE_TEXT = (255, 255, 255)  # Gray
     TITLE_TEXT = (255, 255, 255)  # White
     BODY_TEXT = (192, 192, 192)  # Light Grey
+    SUCCESS_TEXT = (0, 200, 0)  # Green
     WARNING_TEXT = (255, 255, 0)  # Yellow
     ERROR_TEXT = (255, 0, 0)  # Red
     INFO_TEXT = (0, 64, 255)  # Cyan
