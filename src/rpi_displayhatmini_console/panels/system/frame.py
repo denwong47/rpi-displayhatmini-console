@@ -1,5 +1,6 @@
 import asyncio
 import contextlib
+import math
 from typing import Literal, override
 
 import numpy as np
@@ -47,6 +48,16 @@ DISK_BAR_SIZE = (120, 18)
 (width, height), in pixels, of the boot-drive free-space progress bar.
 """
 
+TEMPERATURE_SCALE = (20.0, 90.0)
+"""
+Fixed (min, max) °C range for the temperature line's own y-axis. Fixed
+(rather than auto-scaled to the recorded min/max) so the line's vertical
+position is directly comparable across renders instead of rescaling - and
+therefore visually shifting - every time a new extreme is recorded. 90°C is
+close to the Pi's thermal-throttling point, so the line approaching the top
+of the chart is a meaningful signal.
+"""
+
 LABEL_VALUE_GAP = 8
 """
 Horizontal gap, in pixels, matching the same constant in `panels.network.frame`.
@@ -64,6 +75,24 @@ def _format_bytes(n: float) -> str:
     return f"{n:.1f} PB"
 
 
+def _read_cpu_temperature() -> float | None:
+    """
+    Read the CPU temperature in Celsius via `psutil`, or None if unavailable
+    (e.g. not running on Linux, or this board doesn't expose a `cpu_thermal`
+    sensor).
+    """
+    try:
+        entries = psutil.sensors_temperatures().get("cpu_thermal")
+    except AttributeError:
+        # `sensors_temperatures` doesn't exist on non-Linux platforms.
+        return None
+
+    if not entries:
+        return None
+
+    return entries[0].current
+
+
 class SystemFrame(CanGenerateFrame):
     """
     A frame that displays CPU/memory usage history as an area chart, and the
@@ -76,12 +105,14 @@ class SystemFrame(CanGenerateFrame):
     )
 
     history: np.ndarray = Field(
-        default_factory=lambda: np.empty((0, 2), dtype=np.float64),
+        default_factory=lambda: np.empty((0, 3), dtype=np.float64),
         exclude=True,
         description=(
             "Rolling (oldest-first, up to `MAX_SAMPLES` rows) matrix of "
-            "[cpu_percent, mem_percent] samples, appended to by the "
-            "background task started in `context()`."
+            "[cpu_percent, mem_percent, cpu_temperature_celsius] samples, "
+            "appended to by the background task started in `context()`. "
+            "`cpu_temperature_celsius` is NaN for any sample taken while "
+            "`_read_cpu_temperature()` couldn't get a reading."
         ),
     )
 
@@ -111,7 +142,12 @@ class SystemFrame(CanGenerateFrame):
                 psutil.cpu_percent()
                 while True:
                     await asyncio.sleep(SAMPLE_INTERVAL)
-                    sample = [psutil.cpu_percent(), psutil.virtual_memory().percent]
+                    temperature = _read_cpu_temperature()
+                    sample = [
+                        psutil.cpu_percent(),
+                        psutil.virtual_memory().percent,
+                        temperature if temperature is not None else float("nan"),
+                    ]
                     self.history = np.vstack([self.history, sample])[-MAX_SAMPLES:]
 
             task = asyncio.create_task(_monitor(), name="system-monitor")
@@ -140,8 +176,12 @@ class SystemFrame(CanGenerateFrame):
         pos[1] = self._draw_title(frame, pos=pos, text="System")
         pos[1] += 8
 
-        cpu_now, mem_now = self.history[-1] if len(self.history) else (0.0, 0.0)
-        pos[1] = self._draw_legend(frame, pos=pos, cpu=cpu_now, mem=mem_now)
+        cpu_now, mem_now, temp_now = (
+            self.history[-1] if len(self.history) else (0.0, 0.0, float("nan"))
+        )
+        pos[1] = self._draw_legend(
+            frame, pos=pos, cpu=cpu_now, mem=mem_now, temperature=temp_now
+        )
 
         chart = self._render_chart(size=CHART_SIZE)
         frame.paste(chart, (pos[0], pos[1]))
@@ -152,11 +192,17 @@ class SystemFrame(CanGenerateFrame):
         self._draw_disk_row(frame, pos=pos, usage=usage)
 
     def _draw_legend(
-        self, frame: DisplayFrame, *, pos: list[int], cpu: float, mem: float
+        self,
+        frame: DisplayFrame,
+        *,
+        pos: list[int],
+        cpu: float,
+        mem: float,
+        temperature: float,
     ) -> int:
         """
-        Draw the current CPU/memory readings, colour-matched to the chart's
-        series, as a compact one-line legend.
+        Draw the current CPU/memory/temperature readings, colour-matched to
+        the chart's series, as a compact one-line legend.
 
         Returns
         -------
@@ -167,32 +213,38 @@ class SystemFrame(CanGenerateFrame):
         spacing = 1
         gap = 16
 
-        cpu_text = draw_text(
-            frame,
-            text=f"CPU {cpu:.0f}%",
-            pos=pos,
-            font=FontPalette.CAPTION_TECHNICAL,
-            colour=common.ColourPalette.INFO_TEXT,
-            anchor=anchor,
-        )
-        mem_pos = [pos[0] + round(cpu_text.get_length()) + gap, pos[1]]
-        draw_text(
-            frame,
-            text=f"Mem {mem:.0f}%",
-            pos=mem_pos,
-            font=FontPalette.CAPTION_TECHNICAL,
-            colour=common.ColourPalette.WARNING_TEXT,
-            anchor=anchor,
+        temp_text = "n/a" if math.isnan(temperature) else f"{temperature:.0f}°C"
+        labels = (
+            (f"CPU {cpu:.0f}%", common.ColourPalette.INFO_TEXT),
+            (f"Mem {mem:.0f}%", common.ColourPalette.WARNING_TEXT),
+            (f"Temp {temp_text}", common.ColourPalette.ERROR_TEXT),
         )
 
-        return round(cpu_text.get_bbox(dim_to_tuple(pos), anchor=anchor)[3]) + spacing
+        line_pos = list(pos)
+        bottom = pos[1]
+        for text, colour in labels:
+            pil_text = draw_text(
+                frame,
+                text=text,
+                pos=line_pos,
+                font=FontPalette.CAPTION_TECHNICAL,
+                colour=colour,
+                anchor=anchor,
+            )
+            bottom = round(pil_text.get_bbox(dim_to_tuple(line_pos), anchor=anchor)[3])
+            line_pos[0] += round(pil_text.get_length()) + gap
+
+        return bottom + spacing
 
     def _render_chart(self, *, size: tuple[int, int]) -> Image.Image:
         """
         Render the CPU/memory history as a filled area chart (CPU in
         `ColourPalette.INFO_TEXT`, memory in `ColourPalette.WARNING_TEXT`),
-        with no axes/ticks/labels - just the plot area, sized to fit directly
-        onto the display frame.
+        with the CPU temperature overlaid as a plain (unfilled) line in
+        `ColourPalette.ERROR_TEXT` on its own `TEMPERATURE_SCALE`-ranged axis
+        (it's in °C, not a percentage, so it can't share the 0-100 axis).
+        No axes/ticks/labels anywhere - just the plot area, sized to fit
+        directly onto the display frame.
         """
         width_px, height_px = size
 
@@ -212,12 +264,21 @@ class SystemFrame(CanGenerateFrame):
             x = np.arange(len(self.history))
             cpu_colour = tuple(c / 255 for c in common.ColourPalette.INFO_TEXT.value)
             mem_colour = tuple(c / 255 for c in common.ColourPalette.WARNING_TEXT.value)
+            temp_colour = tuple(c / 255 for c in common.ColourPalette.ERROR_TEXT.value)
 
             ax.set_xlim(0, len(self.history) - 1)
             for column, colour in ((0, cpu_colour), (1, mem_colour)):
                 series = self.history[:, column]
                 ax.fill_between(x, 0, series, color=colour, alpha=0.4, linewidth=0)
                 ax.plot(x, series, color=colour, linewidth=1)
+
+            # NaN samples (temperature unavailable at that tick) just leave a
+            # gap in the line - matplotlib skips them rather than erroring.
+            temp_ax = ax.twinx()
+            temp_ax.set_axis_off()
+            temp_ax.set_xlim(0, len(self.history) - 1)
+            temp_ax.set_ylim(*TEMPERATURE_SCALE)
+            temp_ax.plot(x, self.history[:, 2], color=temp_colour, linewidth=1)
 
         canvas.draw()
         buffer = canvas.buffer_rgba()
