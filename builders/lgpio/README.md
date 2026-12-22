@@ -1,16 +1,15 @@
 Use this docker compose to build the `lgpio` package without
 affecting the host machine.
 
-The installation still need to be performed on the host machine;
-after running
+Run this in this directory:
 
 ```sh
-docker compose run builder
+docker compose run --rm builder
 ```
 
-do
+The result goes into `bin/`. Build on a machine with the same architecture as
+the Raspberry Pi: an Apple silicon Mac matches 64-bit Raspberry Pi OS.
 
-```sh
-cd bin
-make install
-```
+`sudo make install` in the root of this repository then installs the library
+from `bin/` on the Raspberry Pi; there is no need to run `make install` in
+`bin/` itself.

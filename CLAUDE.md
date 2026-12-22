@@ -435,17 +435,30 @@ To add a new device/screen: subclass `CanDisplayFrame`, implement `context`,
   (for building `rpi-lgpio`, the Pi 5 GPIO backend named in the `rpi5` optional
   dependency group) — not part of the application code.
 
-## Running as a service (`systemd/`)
+## Running as a service (`Makefile`, `scripts/`, `systemd/`)
 
-- `rpi-displayhatmini-console.service` — systemd unit; runs the installed
-  `rpi_displayhatmini_console` console-script (from `[project.scripts]` in
-  `pyproject.toml`) as an unprivileged user relying on `gpio`/`spi` group
-  membership for hardware access (not root). `WorkingDirectory`/`ExecStart`
-  paths and the `User`/`Group` are placeholders (`/opt/rpi-displayhatmini-console`,
-  `pi`) — adjust to the actual install location/user.
-- `rpi-displayhatmini-console.env.example` — template for the optional
-  `EnvironmentFile=` (`/etc/default/rpi-displayhatmini-console`) the unit
-  reads `NET_INTERFACES`/`PING_HOSTS` from; the unit still starts fine if
-  this file is absent (`EnvironmentFile=-...`).
-- Not yet written: an install script/doc walking through venv setup on the
-  Pi, `systemctl enable --now`, etc. — currently just the unit + env template.
+User-facing instructions are in `README.md`. `sudo make install` runs
+`scripts/install.sh`, which is idempotent (re-run it to upgrade) and exits
+non-zero if the service doesn't stay up. Things that aren't obvious:
+
+- The app is installed (non-editable) into `/opt/rpi-displayhatmini-console/.venv`
+  from a temporary copy of the repo, so the repo can live anywhere on the Pi.
+  That path is in both `install.sh` and the unit's `ExecStart=`.
+- `builders/lgpio/bin` must already be built (Docker, usually on a Mac) and
+  copied over with the repo. Only `liblgpio.so.1` and `lgpio.h` are installed
+  from it, to `/usr/local`; the Python `lgpio` bindings are compiled by pip.
+- The `rpi5` extra (`rpi-lgpio`) is used on **all** models. `RPi.GPIO` (the
+  `rpi4` extra) can't do edge detection on kernel 6.6+, and Python 3.13 means
+  Trixie, which is newer than that.
+- `lgpio` creates a `.lgd-nfy*` pipe in the current directory *on import*, so
+  the unit's `WorkingDirectory=` must be writable by the service user (it's a
+  `RuntimeDirectory=`).
+- Runs as the `displayhatmini` system user (groups `gpio`, `spi`). Pings rely on
+  `net.ipv4.ping_group_range`, set by `rpi-displayhatmini-console.sysctl.conf`.
+- `rpi-displayhatmini-console.env.example` is copied to
+  `/etc/default/rpi-displayhatmini-console` on first install only.
+- The HAT uses GPIO 9 (SPI0 MISO) as the display's data/command pin. Kernel
+  6.18+ has strict pin ownership, so requesting it fails with
+  `ValueError: (22, 'Invalid argument')` unless SPI gives it up:
+  `install.sh` adds `dtoverlay=spi0-2cs,no_miso` to
+  `/boot/firmware/config.txt`, which needs a reboot.

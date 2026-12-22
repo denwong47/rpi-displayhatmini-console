@@ -8,17 +8,21 @@ StartLimitBurst=5
 [Service]
 Type=simple
 
-# Adjust these two to wherever you've cloned the repo and created the venv
-# (e.g. `python3 -m venv .venv && .venv/bin/pip install .[rpi4]` or `[rpi5]`
-# depending on your Pi model).
-WorkingDirectory=/opt/rpi-displayhatmini-console
+# Installed by scripts/install.sh (`sudo make install`).
 ExecStart=/opt/rpi-displayhatmini-console/.venv/bin/rpi_displayhatmini_console
 
-# Runs unprivileged. GPIO/SPI access comes from group membership (already
-# set up by default on Raspberry Pi OS) rather than root - if `id pi` doesn't
-# show `gpio`/`spi`, add the user to those groups instead of running as root.
-User=pi
-Group=pi
+# lgpio creates a pipe in its working directory, so this has to be writable by
+# the service user. systemd creates it as /run/rpi-displayhatmini-console.
+RuntimeDirectory=rpi-displayhatmini-console
+WorkingDirectory=/run/rpi-displayhatmini-console
+
+# The service user has no home directory; give matplotlib a cache elsewhere.
+CacheDirectory=rpi-displayhatmini-console
+Environment=MPLCONFIGDIR=/var/cache/rpi-displayhatmini-console
+
+# Runs unprivileged. GPIO/SPI access comes from group membership, not root.
+User=displayhatmini
+Group=displayhatmini
 SupplementaryGroups=gpio spi
 
 # Optional overrides for src/rpi_displayhatmini_console/config.py -
@@ -27,7 +31,7 @@ SupplementaryGroups=gpio spi
 EnvironmentFile=-/etc/default/rpi-displayhatmini-console
 Environment=PYTHONUNBUFFERED=1
 
-Restart=unless-stopped
+Restart=always
 RestartSec=2
 
 NoNewPrivileges=true
